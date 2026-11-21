@@ -131,7 +131,15 @@ def _sanitize_id(name: str) -> str:
 
 
 def _discover_otis(root: Path, include_moving: bool) -> List[RealSceneSpec]:
-    base = root / "OTIS_PNG_Color" if (root / "OTIS_PNG_Color").is_dir() else root
+    base = root
+    if not ((base / "Fixed Patterns").is_dir() or (base / "Fixed Backgrounds").is_dir()):
+        if (root / "OTIS_PNG_Color").is_dir():
+            base = root / "OTIS_PNG_Color"
+        else:
+            for sub in sorted(root.iterdir()):
+                if sub.is_dir() and ((sub / "Fixed Patterns").is_dir() or (sub / "Fixed Backgrounds").is_dir()):
+                    base = sub
+                    break
     specs: List[RealSceneSpec] = []
 
     fp_dir = base / "Fixed Patterns"
@@ -139,8 +147,11 @@ def _discover_otis(root: Path, include_moving: bool) -> List[RealSceneSpec]:
         for p in sorted(fp_dir.iterdir()):
             if not p.is_dir():
                 continue
-            gt_candidates = sorted((p / "GT").glob(f"{p.name}_GT.*")) if (p / "GT").is_dir() else []
-            mask_candidates = sorted((p / "GT").glob(f"Mask_{p.name}_GT.*")) if (p / "GT").is_dir() else []
+            gt_dir = p / "GT"
+            gt_candidates = sorted(gt_dir.glob(f"{p.name}_GT.*")) if gt_dir.is_dir() else []
+            if not gt_candidates and gt_dir.is_dir():
+                gt_candidates = sorted(f for f in gt_dir.iterdir() if f.is_file() and not f.name.startswith("Mask_"))
+            mask_candidates = sorted(gt_dir.glob(f"Mask_{p.name}_GT.*")) if gt_dir.is_dir() else []
             specs.append(
                 RealSceneSpec(
                     dataset="otis",
