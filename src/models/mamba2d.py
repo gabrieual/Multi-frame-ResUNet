@@ -130,7 +130,6 @@ class SS2DBlock(nn.Module):
         d_state: int = 8,
         ssm_expand: float = 0.5,
         ffn_expand: int = 2,
-        drop_out_rate: float = 0.0,
     ) -> None:
         super().__init__()
         d_inner = max(16, int(round(channels * ssm_expand)))
@@ -151,9 +150,6 @@ class SS2DBlock(nn.Module):
         self.sg2 = SimpleGate()
         self.conv5 = nn.Conv2d(ffn_ch // 2, channels, kernel_size=1)
 
-        self.dropout1 = nn.Dropout(drop_out_rate) if drop_out_rate > 0.0 else nn.Identity()
-        self.dropout2 = nn.Dropout(drop_out_rate) if drop_out_rate > 0.0 else nn.Identity()
-
         self.beta = nn.Parameter(torch.zeros(1, channels, 1, 1))
         self.gamma = nn.Parameter(torch.zeros(1, channels, 1, 1))
 
@@ -172,10 +168,9 @@ class SS2DBlock(nn.Module):
         x = x_col.reshape(b, w, d, h).permute(0, 2, 3, 1).contiguous()
 
         x = self.out_norm(x) * F.silu(z_gate)
-        x = self.dropout1(self.out_proj(x))
+        x = self.out_proj(x)
         y = inp + x * self.beta
 
         f = self.norm2(y)
         f = self.conv5(self.sg2(self.conv4(f)))
-        f = self.dropout2(f)
         return y + f * self.gamma

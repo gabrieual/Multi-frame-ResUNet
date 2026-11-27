@@ -6,8 +6,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from src.registry import LOSS_REGISTRY
-
 
 def _build_gaussian_window(window_size: int, sigma: float, channels: int) -> torch.Tensor:
     coords = torch.arange(window_size, dtype=torch.float32) - (window_size - 1) / 2.0
@@ -17,7 +15,6 @@ def _build_gaussian_window(window_size: int, sigma: float, channels: int) -> tor
     return kernel_2d.view(1, 1, window_size, window_size).repeat(channels, 1, 1, 1).contiguous()
 
 
-@LOSS_REGISTRY.register("ssim")
 class SSIMLoss(nn.Module):
     """Differentiable `1.0 - SSIM(pred, target)` using an 11x11 Gaussian window."""
 

@@ -1,4 +1,4 @@
-"""Input tensor assembly (Single Responsibility) supporting ablation modes A1..A4."""
+"""Input tensor assembly (Single Responsibility) supporting modes A3c..A5."""
 
 from typing import Optional, Tuple
 import torch
@@ -12,7 +12,7 @@ class InputAssembler:
     according to `input_mode`, keeping channel counts synchronized with the stem conv.
     """
 
-    VALID_MODES = ("mean_only", "frames_only", "frames_anchor", "full", "full_frf_lucky")
+    VALID_MODES = ("full", "full_frf_lucky")
 
     def __init__(self, num_frames: int, input_mode: str = "full") -> None:
         if input_mode not in self.VALID_MODES:
@@ -28,12 +28,6 @@ class InputAssembler:
 
     @property
     def in_channels(self) -> int:
-        if self.input_mode == "mean_only":
-            return 3
-        if self.input_mode == "frames_only":
-            return 3 * self.num_frames
-        if self.input_mode == "frames_anchor":
-            return 3 * self.num_frames + 3
         if self.input_mode == "full_frf_lucky":
             return 3 * self.num_frames + 7
         return 3 * self.num_frames + 4
@@ -54,7 +48,7 @@ class InputAssembler:
             variance_map: [B, 1, H, W]
         """
         b, n, c, h, w = frames.shape
-        if self.input_mode != "mean_only" and n != self.num_frames:
+        if n != self.num_frames:
             raise ValueError(
                 f"Expected {self.num_frames} frames for mode '{self.input_mode}', got {n}."
             )
@@ -62,14 +56,7 @@ class InputAssembler:
         with torch.no_grad():
             variance_map = compute_temporal_std(frames.detach())
 
-        if self.input_mode == "mean_only":
-            return anchor, variance_map
-
         frames_flat = frames.reshape(b, n * c, h, w)
-        if self.input_mode == "frames_only":
-            return frames_flat, variance_map
-        if self.input_mode == "frames_anchor":
-            return torch.cat([frames_flat, anchor], dim=1), variance_map
         if self.input_mode == "full_frf_lucky":
             if aux_anchor is None:
                 raise ValueError("aux_anchor (I_FRF) is required for input_mode='full_frf_lucky'.")

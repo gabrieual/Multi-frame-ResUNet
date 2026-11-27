@@ -6,52 +6,77 @@ from typing import Any, Dict, Optional
 import yaml
 
 
-# Exact 1-variable-at-a-time ablation presets from ResUNetMultiFrame.md Section 8
+# Executed ablation presets from ResUNetMultiFrame.md / Table III of the final report.
+# Every preset specifies all variant-defining model and loss fields explicitly so it
+# cleanly overrides configs/default.yaml regardless of the default variant.
 ABLATION_PRESETS: Dict[str, Dict[str, Any]] = {
-    "A1": {
-        "experiment": {"name": "resunet_A1_single_image_mean", "variant": "A1"},
-        "model": {"input_mode": "mean_only", "anchor_type": "mean"},
-        "loss": {"charbonnier_weight": 1.0, "fft_weight": 0.05, "edge_weight": 0.0, "ssim_weight": 0.0},
-    },
-    "A2": {
-        "experiment": {"name": "resunet_A2_multiframe_only", "variant": "A2"},
-        "model": {"input_mode": "frames_only", "anchor_type": "mean"},
-        "loss": {"charbonnier_weight": 1.0, "fft_weight": 0.05, "edge_weight": 0.0, "ssim_weight": 0.0},
-    },
-    "A3a": {
-        "experiment": {"name": "resunet_A3a_frames_plus_anchor", "variant": "A3a"},
-        "model": {"input_mode": "frames_anchor", "anchor_type": "mean"},
-        "loss": {"charbonnier_weight": 1.0, "fft_weight": 0.05, "edge_weight": 0.0, "ssim_weight": 0.0},
-    },
-    "A3b": {
-        "experiment": {"name": "resunet_A3b_frames_anchor_var", "variant": "A3b"},
-        "model": {"input_mode": "full", "anchor_type": "mean"},
-        "loss": {"charbonnier_weight": 1.0, "fft_weight": 0.05, "edge_weight": 0.0, "ssim_weight": 0.0},
-    },
-    "A3b-FRF": {
-        "experiment": {"name": "resunet_A3b_FRF_anchor", "variant": "A3b-FRF"},
-        "model": {"input_mode": "full", "anchor_type": "frf"},
-        "loss": {"charbonnier_weight": 1.0, "fft_weight": 0.05, "edge_weight": 0.0, "ssim_weight": 0.0},
-    },
     "A3c": {
         "experiment": {"name": "resunet_A3c_full_edge", "variant": "A3c"},
-        "model": {"input_mode": "full", "anchor_type": "mean"},
-        "loss": {"charbonnier_weight": 1.0, "fft_weight": 0.05, "edge_weight": 0.05, "ssim_weight": 0.0},
+        "model": {
+            "input_mode": "full",
+            "anchor_type": "mean",
+            "use_pre_align": False,
+            "middle_type": "naf",
+        },
+        "loss": {
+            "charbonnier_weight": 1.0,
+            "fft_weight": 0.05,
+            "edge_weight": 0.05,
+            "ssim_weight": 0.0,
+            "cw_ssim_weight": 0.0,
+            "align_weight": 0.0,
+        },
     },
     "A3c-FRF": {
         "experiment": {"name": "resunet_A3c_FRF_edge", "variant": "A3c-FRF"},
-        "model": {"input_mode": "full", "anchor_type": "frf"},
-        "loss": {"charbonnier_weight": 1.0, "fft_weight": 0.05, "edge_weight": 0.05, "ssim_weight": 0.0},
+        "model": {
+            "input_mode": "full",
+            "anchor_type": "frf",
+            "use_pre_align": False,
+            "middle_type": "naf",
+        },
+        "loss": {
+            "charbonnier_weight": 1.0,
+            "fft_weight": 0.05,
+            "edge_weight": 0.05,
+            "ssim_weight": 0.0,
+            "cw_ssim_weight": 0.0,
+            "align_weight": 0.0,
+        },
     },
     "A3c-Lucky": {
         "experiment": {"name": "resunet_A3c_Lucky_edge", "variant": "A3c-Lucky"},
-        "model": {"input_mode": "full", "anchor_type": "lucky"},
-        "loss": {"charbonnier_weight": 1.0, "fft_weight": 0.05, "edge_weight": 0.05, "ssim_weight": 0.0},
+        "model": {
+            "input_mode": "full",
+            "anchor_type": "lucky",
+            "use_pre_align": False,
+            "middle_type": "naf",
+        },
+        "loss": {
+            "charbonnier_weight": 1.0,
+            "fft_weight": 0.05,
+            "edge_weight": 0.05,
+            "ssim_weight": 0.0,
+            "cw_ssim_weight": 0.0,
+            "align_weight": 0.0,
+        },
     },
     "A3c-Lucky-SSIM": {
         "experiment": {"name": "resunet_A3c_Lucky_edge_ssim", "variant": "A3c-Lucky-SSIM"},
-        "model": {"input_mode": "full", "anchor_type": "lucky"},
-        "loss": {"charbonnier_weight": 1.0, "fft_weight": 0.05, "edge_weight": 0.05, "ssim_weight": 0.1},
+        "model": {
+            "input_mode": "full",
+            "anchor_type": "lucky",
+            "use_pre_align": False,
+            "middle_type": "naf",
+        },
+        "loss": {
+            "charbonnier_weight": 1.0,
+            "fft_weight": 0.05,
+            "edge_weight": 0.05,
+            "ssim_weight": 0.1,
+            "cw_ssim_weight": 0.0,
+            "align_weight": 0.0,
+        },
     },
     # Etapa 2 (CLEAR-inspired upgrades over A3c-Lucky-SSIM):
     # 1) Dual FRF + Lucky anchor stack in stem + Complex Wavelet SSIM phase-aware loss
@@ -69,6 +94,7 @@ ABLATION_PRESETS: Dict[str, Dict[str, Any]] = {
             "edge_weight": 0.05,
             "ssim_weight": 0.1,
             "cw_ssim_weight": 0.1,
+            "align_weight": 0.0,
         },
     },
     # 2) Two-stage geometric registration (Pre-Stem Flow Aligner -> ResUNet)
@@ -86,6 +112,7 @@ ABLATION_PRESETS: Dict[str, Dict[str, Any]] = {
             "edge_weight": 0.05,
             "ssim_weight": 0.1,
             "cw_ssim_weight": 0.0,
+            "align_weight": 0.0,
         },
     },
     # 3) Global 2D State-Space context (pure-PyTorch SS2D Mamba) in bottleneck middle
@@ -103,9 +130,10 @@ ABLATION_PRESETS: Dict[str, Dict[str, Any]] = {
             "edge_weight": 0.05,
             "ssim_weight": 0.1,
             "cw_ssim_weight": 0.0,
+            "align_weight": 0.0,
         },
     },
-    # Etapa 3 (A5): Combine Etapa 2 winners (PreAlign + FRF-Lucky + CW-SSIM)
+    # Etapa 3 (A5 - final proposed model): Combine Etapa 2 winners (PreAlign + FRF-Lucky + CW-SSIM)
     # with direct Stage-1 alignment supervision on pre-aligned burst frames.
     "A5-PreAlign-FRFLucky-CW": {
         "experiment": {"name": "resunet_A5_pre_align_frf_lucky_cw", "variant": "A5-PreAlign-FRFLucky-CW"},
@@ -139,7 +167,7 @@ def deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]
 
 
 def apply_variant_preset(cfg: Dict[str, Any], variant: Optional[str]) -> Dict[str, Any]:
-    """Applies an ablation preset (A1..A3c) while preserving data/optim overrides."""
+    """Applies an ablation preset (A3c..A5-PreAlign-FRFLucky-CW) while preserving data/optim overrides."""
     if not variant:
         return cfg
     canonical = None
@@ -154,16 +182,11 @@ def apply_variant_preset(cfg: Dict[str, Any], variant: Optional[str]) -> Dict[st
 
 
 def validate_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """Validates invariants from ResUNetMultiFrame.md before model/data instantiation."""
+    """Validates model, data, optimization, and tiling invariants before instantiation."""
     data_cfg = cfg["data"]
     model_cfg = cfg["model"]
     optim_cfg = cfg["optim"]
     eval_cfg = cfg["eval"]
-
-    if data_cfg.get("allow_synthetic_fallback", False):
-        raise ValueError(
-            "data.allow_synthetic_fallback MUST be false to prevent silent fake-data training."
-        )
 
     data_n = int(data_cfg["num_frames"])
     model_n = int(model_cfg["num_frames"])
@@ -172,7 +195,7 @@ def validate_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             f"data.num_frames ({data_n}) must equal model.num_frames ({model_n})."
         )
 
-    valid_modes = {"mean_only", "frames_only", "frames_anchor", "full", "full_frf_lucky"}
+    valid_modes = {"full", "full_frf_lucky"}
     mode = model_cfg["input_mode"]
     if mode not in valid_modes:
         raise ValueError(f"Invalid model.input_mode='{mode}'. Valid: {sorted(valid_modes)}")

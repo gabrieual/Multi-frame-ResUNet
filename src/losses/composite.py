@@ -1,4 +1,4 @@
-"""Open/Closed Composite Loss orchestrating weighted ILossComponent terms."""
+"""Composite Loss orchestrating weighted spatial and spectral loss terms."""
 
 from typing import Any, Dict, List, Optional, Tuple
 import torch

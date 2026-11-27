@@ -9,8 +9,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from src.registry import LOSS_REGISTRY
-
 
 def _build_complex_wavelet_bank(
     num_orientations: int = 6,
@@ -42,7 +40,6 @@ def _build_complex_wavelet_bank(
     return real_bank, imag_bank
 
 
-@LOSS_REGISTRY.register("cw_ssim")
 class ComplexWaveletSSIMLoss(nn.Module):
     """
     Differentiable `1.0 - CW-SSIM(pred, target)` across dyadic scales and 6 orientations.

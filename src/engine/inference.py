@@ -2,14 +2,64 @@
 
 from __future__ import annotations
 
-from typing import List, Optional, Tuple
+import copy
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
+from PIL import Image
 import torch
 import torch.nn.functional as F
 
+from ..config import apply_variant_preset, validate_config
 from ..contracts import ModelPrediction
-from ..models.resunet import MultiFrameResUNet
+from ..models.resunet import MultiFrameResUNet, build_model
+from .trainer import resolve_amp_config
+
+
+def tensor_to_pil(img: torch.Tensor) -> Image.Image:
+    """Convert a `[3, H, W]` float tensor in `[0, 1]` to a clamped RGB PIL Image."""
+    arr = img.detach().cpu().float().clamp(0.0, 1.0).permute(1, 2, 0).numpy() * 255.0
+    return Image.fromarray(arr.round().astype(np.uint8))
+
+
+def load_model_from_checkpoint(
+    checkpoint_path: str | Path,
+    device: torch.device,
+    fallback_cfg: Optional[Dict[str, Any]] = None,
+    variant: Optional[str] = None,
+) -> Tuple[MultiFrameResUNet, Dict[str, Any], torch.dtype]:
+    """
+    Load a trained `MultiFrameResUNet` in eval mode together with its validated config
+    and resolved AMP dtype for `device`.
+    """
+    ckpt_path = Path(checkpoint_path)
+    if not ckpt_path.is_file():
+        raise FileNotFoundError(f"Checkpoint not found: {ckpt_path}")
+
+    try:
+        payload = torch.load(ckpt_path, map_location=str(device), weights_only=False)
+    except TypeError:
+        payload = torch.load(ckpt_path, map_location=str(device))
+
+    if isinstance(payload, dict) and isinstance(payload.get("config"), dict):
+        cfg = copy.deepcopy(payload["config"])
+    elif fallback_cfg is not None:
+        cfg = copy.deepcopy(fallback_cfg)
+    else:
+        raise ValueError(f"Checkpoint does not embed a config dictionary: {ckpt_path}")
+
+    if variant is not None:
+        cfg = apply_variant_preset(cfg, variant)
+    cfg = validate_config(cfg)
+
+    model = build_model(cfg).to(device)
+    model.load_state_dict(payload["model"], strict=True)
+    model.eval()
+
+    amp_str = str(cfg.get("optim", {}).get("amp_dtype", "float32")).lower()
+    _, amp_dtype, _ = resolve_amp_config(device, amp_str)
+    return model, cfg, amp_dtype
 
 
 def _compute_tile_starts(length: int, tile_size: int, stride: int) -> List[int]:

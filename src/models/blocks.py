@@ -47,7 +47,6 @@ class NAFBlock(nn.Module):
         channels: int,
         dw_expand: int = 2,
         ffn_expand: int = 2,
-        drop_out_rate: float = 0.0,
     ) -> None:
         super().__init__()
         dw_ch = channels * dw_expand
@@ -69,13 +68,6 @@ class NAFBlock(nn.Module):
         self.sg2 = SimpleGate()
         self.conv5 = nn.Conv2d(ffn_ch // 2, channels, kernel_size=1)
 
-        self.dropout1 = (
-            nn.Dropout(drop_out_rate) if drop_out_rate > 0.0 else nn.Identity()
-        )
-        self.dropout2 = (
-            nn.Dropout(drop_out_rate) if drop_out_rate > 0.0 else nn.Identity()
-        )
-
         self.beta = nn.Parameter(torch.zeros(1, channels, 1, 1))
         self.gamma = nn.Parameter(torch.zeros(1, channels, 1, 1))
 
@@ -86,7 +78,6 @@ class NAFBlock(nn.Module):
         x = self.sg1(x)
         x = x * self.sca(x)
         x = self.conv3(x)
-        x = self.dropout1(x)
 
         y = inp + x * self.beta
 
@@ -94,6 +85,5 @@ class NAFBlock(nn.Module):
         x = self.conv4(x)
         x = self.sg2(x)
         x = self.conv5(x)
-        x = self.dropout2(x)
 
         return y + x * self.gamma

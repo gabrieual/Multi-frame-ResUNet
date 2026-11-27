@@ -4,10 +4,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from src.registry import LOSS_REGISTRY
 
-
-@LOSS_REGISTRY.register("edge")
 class SobelEdgeLoss(nn.Module):
     """L1 loss on horizontal and vertical Sobel gradients across RGB channels."""
 

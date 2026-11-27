@@ -1,10 +1,10 @@
-"""Pure PyTorch PSNR and SSIM evaluation metrics in float32."""
+"""Pure PyTorch PSNR, SSIM, and DATUM-compatible CW-SSIM evaluation metrics in float32."""
 
 from __future__ import annotations
 
 from functools import lru_cache
 import math
-from typing import Dict, Tuple
+from typing import Tuple
 
 import numpy as np
 import torch
@@ -166,17 +166,3 @@ def compute_cw_ssim(
 
     cw_map = (num1 / den1) * (num2 / den2)
     return float(cw_map.mean().item())
-
-
-@torch.no_grad()
-def evaluate_batch_metrics(
-    pred: torch.Tensor,
-    target: torch.Tensor,
-    data_range: float = 1.0,
-) -> Dict[str, float]:
-    """Compute PSNR, SSIM, and DATUM-compatible CW-SSIM for a prediction/target pair."""
-    return {
-        "psnr": compute_psnr(pred, target, data_range=data_range),
-        "ssim": compute_ssim(pred, target, data_range=data_range),
-        "cw_ssim": compute_cw_ssim(pred, target, data_range=data_range),
-    }

@@ -44,4 +44,3 @@ class Registry(Generic[T]):
 
 STABILIZER_REGISTRY: Registry = Registry("stabilizer")
 ANCHOR_REGISTRY: Registry = Registry("anchor")
-LOSS_REGISTRY: Registry = Registry("loss")

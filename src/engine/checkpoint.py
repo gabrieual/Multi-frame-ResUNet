@@ -1,4 +1,4 @@
-"""Atomic POSIX checkpoint manager implementing ICheckpointer."""
+"""Atomic POSIX checkpoint manager for safe training persistence."""
 
 from __future__ import annotations
 

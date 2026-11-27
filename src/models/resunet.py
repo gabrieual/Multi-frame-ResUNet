@@ -18,7 +18,7 @@ class MultiFrameResUNet(nn.Module):
     """
     Static Sequence-to-Image Multi-Frame Residual U-Net using NAFBlocks.
     Always predicts residual relative to `anchor` (J_hat = anchor + residual)
-    across all ablation variants (A1..A3c) without clamping inside forward().
+    across all ablation variants (A3c..A5) without clamping inside forward().
     """
 
     def __init__(
@@ -32,7 +32,6 @@ class MultiFrameResUNet(nn.Module):
         dec_blocks: Sequence[int] = (2, 2, 2),
         dw_expand: int = 2,
         ffn_expand: int = 2,
-        drop_out_rate: float = 0.0,
         pre_aligner: Optional[PreStemFlowAligner] = None,
         middle_type: str = "naf",
         mamba_d_state: int = 8,
@@ -72,7 +71,7 @@ class MultiFrameResUNet(nn.Module):
             self.encoders.append(
                 nn.Sequential(
                     *[
-                        NAFBlock(ch, dw_expand=dw_expand, ffn_expand=ffn_expand, drop_out_rate=drop_out_rate)
+                        NAFBlock(ch, dw_expand=dw_expand, ffn_expand=ffn_expand)
                         for _ in range(num_blk)
                     ]
                 )
@@ -89,7 +88,6 @@ class MultiFrameResUNet(nn.Module):
                         d_state=mamba_d_state,
                         ssm_expand=mamba_ssm_expand,
                         ffn_expand=ffn_expand,
-                        drop_out_rate=drop_out_rate,
                     )
                     for _ in range(middle_blocks)
                 ]
@@ -97,7 +95,7 @@ class MultiFrameResUNet(nn.Module):
         else:
             self.middle = nn.Sequential(
                 *[
-                    NAFBlock(ch, dw_expand=dw_expand, ffn_expand=ffn_expand, drop_out_rate=drop_out_rate)
+                    NAFBlock(ch, dw_expand=dw_expand, ffn_expand=ffn_expand)
                     for _ in range(middle_blocks)
                 ]
             )
@@ -118,7 +116,7 @@ class MultiFrameResUNet(nn.Module):
             self.decoders.append(
                 nn.Sequential(
                     *[
-                        NAFBlock(out_ch, dw_expand=dw_expand, ffn_expand=ffn_expand, drop_out_rate=drop_out_rate)
+                        NAFBlock(out_ch, dw_expand=dw_expand, ffn_expand=ffn_expand)
                         for _ in range(num_blk)
                     ]
                 )
@@ -239,7 +237,6 @@ def build_model(cfg: Dict[str, Any]) -> MultiFrameResUNet:
         dec_blocks=list(model_cfg.get("dec_blocks", [2, 2, 2])),
         dw_expand=int(model_cfg.get("dw_expand", 2)),
         ffn_expand=int(model_cfg.get("ffn_expand", 2)),
-        drop_out_rate=float(model_cfg.get("drop_out_rate", 0.0)),
         pre_aligner=pre_aligner,
         middle_type=str(model_cfg.get("middle_type", "naf")),
         mamba_d_state=int(model_cfg.get("mamba_d_state", 8)),

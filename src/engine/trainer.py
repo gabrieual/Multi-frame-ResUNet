@@ -79,7 +79,6 @@ class StaticBurstTrainer:
         self.total_steps = int(optim_cfg["total_steps"])
         self.grad_accum_steps = max(1, int(data_cfg.get("grad_accum_steps", 1)))
         self.grad_clip_norm = float(optim_cfg.get("grad_clip_norm", 1.0))
-        self.stabilize_in_train = bool(model_cfg.get("stabilize_in_train", False))
         self.stabilize_in_eval = bool(model_cfg.get("stabilize_in_eval", False))
 
         self.log_interval = max(1, int(eval_cfg.get("log_interval", 50)))
@@ -252,7 +251,7 @@ class StaticBurstTrainer:
                 enabled=self.amp_enabled,
             ):
                 # Never clamp model predictions inside training forward/loss
-                pred = self.model(batch.degraded, apply_stabilizer=self.stabilize_in_train)
+                pred = self.model(batch.degraded, apply_stabilizer=False)
                 loss_out = self.loss_fn(
                     pred.restored,
                     batch.gt,

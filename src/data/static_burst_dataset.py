@@ -64,14 +64,9 @@ class StaticBurstDataset(Dataset):
         num_frames: int = 8,
         crop_size: int = 256,
         is_train: bool = True,
-        allow_synthetic_fallback: bool = False,
         return_all_frames: bool = False,
     ) -> None:
         super().__init__()
-        if allow_synthetic_fallback:
-            raise ValueError(
-                "Synthetic fallback is strictly disabled in StaticBurstDataset."
-            )
 
         raw_root = Path(root_dir)
         if not raw_root.exists() and raw_root.name == "val" and (raw_root.parent / "test").exists():

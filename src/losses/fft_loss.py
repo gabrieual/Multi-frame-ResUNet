@@ -3,10 +3,7 @@
 import torch
 import torch.nn as nn
 
-from src.registry import LOSS_REGISTRY
 
-
-@LOSS_REGISTRY.register("fft")
 class ComplexFFTLoss(nn.Module):
     """L1 distance between real and imaginary parts of 2D Real FFT (norm='ortho')."""
 

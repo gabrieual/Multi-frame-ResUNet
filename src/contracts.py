@@ -49,39 +49,3 @@ class IAnchorBuilder(Protocol):
     def build(self, frames: torch.Tensor) -> torch.Tensor:
         """Synthesizes [B, 3, H, W] anchor frame from [B, N, 3, H, W] burst."""
         ...
-
-
-@runtime_checkable
-class ILossComponent(Protocol):
-    """Open/Closed interface for individual spatial/spectral loss terms."""
-
-    def compute(self, pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-        """Computes scalar loss between restored [B, 3, H, W] and gt [B, 3, H, W]."""
-        ...
-
-
-@runtime_checkable
-class ICheckpointer(Protocol):
-    """Dependency Inversion contract for saving and resuming model state."""
-
-    def save(
-        self,
-        filename: str,
-        step: int,
-        model: torch.nn.Module,
-        optimizer: torch.optim.Optimizer,
-        scheduler: torch.optim.lr_scheduler.LRScheduler,
-        best_psnr: float,
-        config: Dict,
-    ) -> None:
-        ...
-
-    def load(
-        self,
-        filename: str,
-        model: torch.nn.Module,
-        optimizer: torch.optim.Optimizer | None = None,
-        scheduler: torch.optim.lr_scheduler.LRScheduler | None = None,
-        map_location: str | torch.device = "cpu",
-    ) -> Dict:
-        ...

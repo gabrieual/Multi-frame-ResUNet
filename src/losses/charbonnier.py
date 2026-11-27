@@ -3,10 +3,7 @@
 import torch
 import torch.nn as nn
 
-from src.registry import LOSS_REGISTRY
 
-
-@LOSS_REGISTRY.register("charbonnier")
 class CharbonnierLoss(nn.Module):
     """L_char(x, y) = mean(sqrt(||x - y||^2 + eps^2))."""
 
