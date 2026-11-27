@@ -8,7 +8,7 @@ import csv
 import json
 from pathlib import Path
 import sys
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 from PIL import Image
@@ -20,9 +20,7 @@ if str(RESUNET_ROOT) not in sys.path:
     sys.path.insert(0, str(RESUNET_ROOT))
 
 from src.config import load_config, validate_config  # noqa: E402
-from src.engine import AtomicCheckpointer, TiledInference  # noqa: E402
-from src.engine.trainer import resolve_amp_config  # noqa: E402
-from src.models import build_model  # noqa: E402
+from src.engine import TiledInference, load_model_from_checkpoint, tensor_to_pil  # noqa: E402
 from src.preprocessing import build_anchor_builder  # noqa: E402
 from src.registry import STABILIZER_REGISTRY  # noqa: E402
 
@@ -95,11 +93,6 @@ def parse_args() -> argparse.Namespace:
         help="Enable FFTGlobalStabilizer before restoration.",
     )
     parser.add_argument(
-        "--per-window",
-        action="store_true",
-        help="Also export crops for each temporal window separately (4x500=2000 crops).",
-    )
-    parser.add_argument(
         "--max-scenes",
         type=int,
         default=0,
@@ -156,27 +149,20 @@ def resize_image(img: torch.Tensor, height: int, width: int) -> torch.Tensor:
     return F.interpolate(img, size=(height, width), mode="bilinear", align_corners=False)
 
 
-def tensor_to_pil(img: torch.Tensor) -> Image.Image:
-    arr = img.detach().cpu().float().clamp(0.0, 1.0).permute(1, 2, 0).numpy() * 255.0
-    return Image.fromarray(arr.round().astype(np.uint8))
-
-
-def _restore_scene_windows(
+def _restore_scene(
     seq: torch.Tensor,
     mode: str,
     num_frames: int,
     evaluator: TiledInference,
-    device: torch.device,
     model: Optional[torch.nn.Module],
     amp_dtype: Optional[torch.dtype],
     anchor_builder: Optional[torch.nn.Module],
     stabilizer: torch.nn.Module,
-) -> Tuple[torch.Tensor, List[torch.Tensor]]:
-    """Return `(mean_restored [1, 3, H, W], per_window_restored_list)` at `seq` resolution."""
+) -> torch.Tensor:
+    """Return multi-window averaged restored scene `[1, 3, H, W]` at `seq` resolution."""
     total_frames = int(seq.shape[0])
     if mode == "raw_center":
-        center = seq[total_frames // 2 : total_frames // 2 + 1]
-        return center, [center]
+        return seq[total_frames // 2 : total_frames // 2 + 1]
 
     windows = evaluator.select_eval_windows(total_frames, num_frames)
     per_window: List[torch.Tensor] = []
@@ -201,8 +187,7 @@ def _restore_scene_windows(
                 burst = stabilizer.stabilize(burst)
             per_window.append(anchor_builder.build(burst).float())
 
-    mean_img = torch.stack(per_window, dim=0).mean(dim=0)
-    return mean_img, per_window
+    return torch.stack(per_window, dim=0).mean(dim=0)
 
 
 def _export_scene_and_crops(
@@ -211,22 +196,20 @@ def _export_scene_and_crops(
     annotations: List[Dict[str, Any]],
     scenes_dir: Path,
     crops_dir: Path,
-    suffix: str = "",
 ) -> List[Dict[str, Any]]:
-    scene_filename = f"{scene_name}{suffix}.png"
-    pil_scene.save(scenes_dir / scene_filename)
+    pil_scene.save(scenes_dir / f"{scene_name}.png")
 
     entries: List[Dict[str, Any]] = []
     for ann in annotations:
         x1, y1, x2, y2 = ann["box"]
         crop_pil = pil_scene.crop((x1, y1, x2, y2))
-        crop_filename = f"{scene_name}{suffix}_w{ann['word_idx']:02d}.png"
+        crop_filename = f"{scene_name}_w{ann['word_idx']:02d}.png"
         crop_path = crops_dir / crop_filename
         crop_pil.save(crop_path)
         entries.append(
             {
                 "scene": scene_name,
-                "window": suffix.lstrip("_") or "mean",
+                "window": "mean",
                 "word_idx": ann["word_idx"],
                 "text": ann["text"],
                 "box": [x1, y1, x2, y2],
@@ -249,13 +232,8 @@ def main() -> None:
     out_method_dir = args.output_dir / method_name
     scenes_dir = out_method_dir / "scenes"
     crops_dir = out_method_dir / "crops"
-    per_win_scenes_dir = out_method_dir / "scenes_per_window"
-    per_win_crops_dir = out_method_dir / "crops_per_window"
     scenes_dir.mkdir(parents=True, exist_ok=True)
     crops_dir.mkdir(parents=True, exist_ok=True)
-    if args.per_window:
-        per_win_scenes_dir.mkdir(parents=True, exist_ok=True)
-        per_win_crops_dir.mkdir(parents=True, exist_ok=True)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     base_cfg = load_config(args.config, variant=None)
@@ -265,19 +243,14 @@ def main() -> None:
     anchor_builder: Optional[torch.nn.Module] = None
 
     if args.mode == "neural":
-        if args.checkpoint is None or not args.checkpoint.is_file():
-            raise FileNotFoundError(f"Valid --checkpoint is required for neural mode: {args.checkpoint}")
-        try:
-            peek = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
-        except TypeError:
-            peek = torch.load(args.checkpoint, map_location="cpu")
-        cfg = copy.deepcopy(peek["config"]) if isinstance(peek, dict) and isinstance(peek.get("config"), dict) else copy.deepcopy(base_cfg)
-        cfg = validate_config(cfg)
-        model = build_model(cfg).to(device)
-        AtomicCheckpointer(args.checkpoint.parent).load(args.checkpoint, model=model, map_location=str(device))
-        model.eval()
+        if args.checkpoint is None:
+            raise ValueError("Valid --checkpoint is required for neural mode.")
+        model, cfg, amp_dtype = load_model_from_checkpoint(
+            args.checkpoint,
+            device=device,
+            fallback_cfg=base_cfg,
+        )
         num_frames = int(cfg["model"]["num_frames"])
-        _, amp_dtype, _ = resolve_amp_config(device, str(cfg["optim"].get("amp_dtype", "float32")).lower())
     else:
         cfg = validate_config(copy.deepcopy(base_cfg))
         num_frames = int(args.num_frames)
@@ -303,7 +276,6 @@ def main() -> None:
         scene_dirs = scene_dirs[: args.max_scenes]
 
     manifest_mean: List[Dict[str, Any]] = []
-    manifest_per_window: List[Dict[str, Any]] = []
 
     for idx, scene_dir in enumerate(scene_dirs, 1):
         scene_num = int(scene_dir.name.split("_")[-1])
@@ -315,12 +287,11 @@ def main() -> None:
         orig_h, orig_w = int(seq.shape[-2]), int(seq.shape[-1])
         work_seq = resize_sequence(seq, args.resize) if args.resize > 0 else seq
 
-        mean_img, per_win_imgs = _restore_scene_windows(
+        mean_img = _restore_scene(
             seq=work_seq,
             mode=args.mode,
             num_frames=num_frames,
             evaluator=evaluator,
-            device=device,
             model=model,
             amp_dtype=amp_dtype,
             anchor_builder=anchor_builder,
@@ -337,20 +308,6 @@ def main() -> None:
                 crops_dir=crops_dir,
             )
         )
-
-        if args.per_window:
-            for win_idx, win_img in enumerate(per_win_imgs, 1):
-                win_img = resize_image(win_img, orig_h, orig_w)
-                manifest_per_window.extend(
-                    _export_scene_and_crops(
-                        pil_scene=tensor_to_pil(win_img[0]),
-                        scene_name=scene_dir.name,
-                        annotations=annotations,
-                        scenes_dir=per_win_scenes_dir,
-                        crops_dir=per_win_crops_dir,
-                        suffix=f"_win{win_idx:02d}",
-                    )
-                )
 
         if idx % 10 == 0 or idx == len(scene_dirs):
             print(f"[{method_name}] Processadas {idx}/{len(scene_dirs)} cenas ({len(manifest_mean)} crops)")
@@ -370,13 +327,6 @@ def main() -> None:
     manifest_path = out_method_dir / "manifest.json"
     with open(manifest_path, "w", encoding="utf-8") as handle:
         json.dump(manifest_payload, handle, indent=2)
-
-    if args.per_window:
-        per_win_payload = dict(manifest_payload)
-        per_win_payload["num_crops"] = len(manifest_per_window)
-        per_win_payload["crops"] = manifest_per_window
-        with open(out_method_dir / "manifest_per_window.json", "w", encoding="utf-8") as handle:
-            json.dump(per_win_payload, handle, indent=2)
 
     print(f"[{method_name}] Concluido. Manifesto salvo em {manifest_path}")
 

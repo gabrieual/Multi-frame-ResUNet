@@ -1,4 +1,4 @@
-"""Official full-image Overlap-Tile (256x256) evaluator for baselines A0 and neural A1..A3c."""
+"""Official full-image Overlap-Tile (256x256) evaluator for baselines A0 and neural A3c..A5."""
 
 from __future__ import annotations
 
@@ -10,29 +10,21 @@ import sys
 from typing import Any, Dict, List, Optional
 
 import numpy as np
-from PIL import Image
 import torch
 
 RESUNET_ROOT = Path(__file__).resolve().parents[1]
 if str(RESUNET_ROOT) not in sys.path:
     sys.path.insert(0, str(RESUNET_ROOT))
 
-from src.config import ABLATION_PRESETS, apply_variant_preset, load_config, validate_config  # noqa: E402
+from src.config import ABLATION_PRESETS, load_config, validate_config  # noqa: E402
 from src.data import StaticBurstDataset  # noqa: E402
-from src.engine import AtomicCheckpointer, TiledInference  # noqa: E402
-from src.engine.trainer import resolve_amp_config  # noqa: E402
+from src.engine import TiledInference, load_model_from_checkpoint, tensor_to_pil  # noqa: E402
 from src.metrics import compute_cw_ssim, compute_psnr, compute_ssim  # noqa: E402
-from src.models import build_model  # noqa: E402
 from src.preprocessing import build_anchor_builder  # noqa: E402
 from src.registry import STABILIZER_REGISTRY  # noqa: E402
 
 CLASSICAL_VARIANTS = {"A0-mean": "mean", "A0-frf": "frf", "A0-lucky": "lucky"}
 EVAL_VARIANTS = sorted(list(ABLATION_PRESETS.keys()) + list(CLASSICAL_VARIANTS.keys()))
-
-
-def _tensor_to_pil(img: torch.Tensor) -> Image.Image:
-    arr = (img.detach().cpu().float().clamp(0.0, 1.0).permute(1, 2, 0).numpy() * 255.0)
-    return Image.fromarray(arr.round().astype(np.uint8))
 
 
 def parse_args() -> argparse.Namespace:
@@ -50,13 +42,13 @@ def parse_args() -> argparse.Namespace:
         type=str,
         default=None,
         choices=EVAL_VARIANTS,
-        help="Variant to evaluate (`A0-mean`, `A0-frf`, `A0-lucky`, or `A1..A3c-Lucky-SSIM`).",
+        help="Variant to evaluate (`A0-mean`, `A0-frf`, `A0-lucky`, or `A3c..A5-PreAlign-FRFLucky-CW`).",
     )
     parser.add_argument(
         "--checkpoint",
         type=Path,
         default=None,
-        help="Model checkpoint path (required for neural variants A1..A3c-Lucky-SSIM).",
+        help="Model checkpoint path (required for neural variants).",
     )
     parser.add_argument("--test-root", type=str, default=None, help="Override data.val_root")
     parser.add_argument(
@@ -131,27 +123,19 @@ def _evaluate_classical_anchor(
         if save_dir is not None:
             sample_out = save_dir / sample_id
             sample_out.mkdir(parents=True, exist_ok=True)
-            _tensor_to_pil(pred[0]).save(sample_out / f"{variant}.png")
+            tensor_to_pil(pred[0]).save(sample_out / f"{variant}.png")
     return results
 
 
 def _evaluate_neural_model(
-    cfg: Dict[str, Any],
-    checkpoint_path: Path,
+    model: torch.nn.Module,
+    num_frames: int,
+    amp_dtype: torch.dtype,
     dataset: StaticBurstDataset,
     evaluator: TiledInference,
     device: torch.device,
     save_dir: Optional[Path],
 ) -> List[Dict[str, Any]]:
-    checkpointer = AtomicCheckpointer(checkpoint_path.parent)
-    model = build_model(cfg).to(device)
-    checkpointer.load(checkpoint_path, model=model, map_location=str(device))
-    model.eval()
-
-    num_frames = int(cfg["model"]["num_frames"])
-    amp_str = str(cfg["optim"].get("amp_dtype", "float32")).lower()
-    _, amp_dtype, _ = resolve_amp_config(device, amp_str)
-
     results: List[Dict[str, Any]] = []
     for idx in range(len(dataset)):
         seq, gt, sample_id = dataset[idx]
@@ -183,34 +167,32 @@ def _evaluate_neural_model(
         if save_dir is not None:
             sample_out = save_dir / sample_id
             sample_out.mkdir(parents=True, exist_ok=True)
-            _tensor_to_pil(pred.restored[0]).save(sample_out / "restored.png")
+            tensor_to_pil(pred.restored[0]).save(sample_out / "restored.png")
             strip = torch.cat([pred.anchor[0], pred.restored[0], gt_b[0]], dim=2)
-            _tensor_to_pil(strip).save(sample_out / "comparison_anchor_restored_gt.png")
+            tensor_to_pil(strip).save(sample_out / "comparison_anchor_restored_gt.png")
     return results
 
 
 def main() -> None:
     args = parse_args()
     base_cfg = load_config(args.config, variant=None)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     variant = args.variant
     is_classical = variant in CLASSICAL_VARIANTS
 
+    model: Optional[torch.nn.Module] = None
+    amp_dtype: torch.dtype = torch.float32
+
     if not is_classical:
         if args.checkpoint is None:
-            raise ValueError("--checkpoint is required for neural variants A1..A3c.")
-        if not args.checkpoint.is_file():
-            raise FileNotFoundError(f"Checkpoint not found: {args.checkpoint}")
-        try:
-            peek = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
-        except TypeError:
-            peek = torch.load(args.checkpoint, map_location="cpu")
-        if isinstance(peek, dict) and isinstance(peek.get("config"), dict):
-            cfg = copy.deepcopy(peek["config"])
-        else:
-            cfg = copy.deepcopy(base_cfg)
-        if variant is not None:
-            cfg = apply_variant_preset(cfg, variant)
+            raise ValueError("--checkpoint is required for neural variants.")
+        model, cfg, amp_dtype = load_model_from_checkpoint(
+            args.checkpoint,
+            device=device,
+            fallback_cfg=base_cfg,
+            variant=variant,
+        )
     else:
         cfg = copy.deepcopy(base_cfg)
 
@@ -229,7 +211,6 @@ def main() -> None:
         cfg["model"]["stabilize_in_eval"] = True
 
     cfg = validate_config(cfg)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     test_root = cfg["data"]["val_root"]
     dataset = StaticBurstDataset(
@@ -237,7 +218,6 @@ def main() -> None:
         num_frames=int(cfg["data"]["num_frames"]),
         crop_size=0,  # Full uncropped image resolution for official Overlap-Tile eval
         is_train=False,
-        allow_synthetic_fallback=bool(cfg["data"].get("allow_synthetic_fallback", False)),
         return_all_frames=True,
     )
 
@@ -261,10 +241,11 @@ def main() -> None:
         )
         label = variant
     else:
-        assert args.checkpoint is not None
+        assert model is not None
         sample_results = _evaluate_neural_model(
-            cfg=cfg,
-            checkpoint_path=args.checkpoint,
+            model=model,
+            num_frames=int(cfg["model"]["num_frames"]),
+            amp_dtype=amp_dtype,
             dataset=dataset,
             evaluator=evaluator,
             device=device,

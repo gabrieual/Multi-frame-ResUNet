@@ -6,7 +6,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 import sys
-from typing import Optional, Tuple
+from typing import Tuple
 
 import numpy as np
 from PIL import Image

@@ -121,7 +121,7 @@ def parse_args() -> argparse.Namespace:
         "--input-mode",
         type=str,
         default=None,
-        choices=["mean_only", "frames_only", "frames_anchor", "full", "full_frf_lucky"],
+        choices=["full", "full_frf_lucky"],
         help="Override model.input_mode",
     )
     parser.add_argument(
@@ -140,6 +140,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=None, help="Override experiment.seed")
     parser.add_argument("--wandb-project", type=str, default=None, help="Override experiment.wandb_project")
     parser.add_argument("--wandb-entity", type=str, default=None, help="Override experiment.wandb_entity")
+    parser.add_argument("--use-wandb", action="store_true", help="Enable Weights & Biases logging")
     parser.add_argument("--no-wandb", action="store_true", help="Disable Weights & Biases logging")
     parser.add_argument(
         "--auto-resume",
@@ -204,6 +205,8 @@ def _apply_cli_overrides(cfg: Dict[str, Any], args: argparse.Namespace) -> Dict[
         cfg["experiment"]["wandb_project"] = args.wandb_project
     if args.wandb_entity is not None:
         cfg["experiment"]["wandb_entity"] = args.wandb_entity
+    if args.use_wandb:
+        cfg["experiment"]["use_wandb"] = True
     if args.no_wandb:
         cfg["experiment"]["use_wandb"] = False
     return validate_config(cfg)
@@ -224,13 +227,11 @@ def main() -> None:
         yaml.safe_dump(cfg, handle, sort_keys=False)
 
     data_cfg = cfg["data"]
-    allow_fallback = bool(data_cfg.get("allow_synthetic_fallback", False))
     train_ds = StaticBurstDataset(
         root_dir=data_cfg["train_root"],
         num_frames=int(data_cfg["num_frames"]),
         crop_size=int(data_cfg["crop_size"]),
         is_train=True,
-        allow_synthetic_fallback=allow_fallback,
         return_all_frames=False,
     )
     train_loader = _make_dataloader(
@@ -250,7 +251,6 @@ def main() -> None:
             num_frames=int(data_cfg["num_frames"]),
             crop_size=int(data_cfg["crop_size"]),
             is_train=False,
-            allow_synthetic_fallback=allow_fallback,
             return_all_frames=False,
         )
         val_loader = _make_dataloader(

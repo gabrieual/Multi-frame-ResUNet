@@ -11,7 +11,7 @@ import re
 import string
 import sys
 import types
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 from PIL import Image
@@ -41,7 +41,7 @@ def parse_args() -> argparse.Namespace:
         "--manifest-name",
         type=str,
         default="manifest.json",
-        help="Manifest filename inside each method dir (`manifest.json` or `manifest_per_window.json`).",
+        help="Manifest filename inside each method dir (default: manifest.json).",
     )
     parser.add_argument(
         "--ocr-tools-dir",

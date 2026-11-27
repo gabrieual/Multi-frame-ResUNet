@@ -8,7 +8,6 @@ comparison strips ready for inclusion in reports.
 from __future__ import annotations
 
 import argparse
-import copy
 import csv
 from dataclasses import dataclass
 import json
@@ -29,12 +28,9 @@ if str(RESUNET_ROOT) not in sys.path:
     sys.path.insert(0, str(RESUNET_ROOT))
 
 from src.config import load_config, validate_config  # noqa: E402
-from src.engine import AtomicCheckpointer, TiledInference  # noqa: E402
-from src.engine.trainer import resolve_amp_config  # noqa: E402
+from src.engine import TiledInference, load_model_from_checkpoint, tensor_to_pil  # noqa: E402
 from src.metrics import compute_cw_ssim, compute_psnr, compute_ssim  # noqa: E402
-from src.models import build_model  # noqa: E402
 from src.preprocessing import build_anchor_builder  # noqa: E402
-from src.registry import STABILIZER_REGISTRY  # noqa: E402
 
 
 @dataclass
@@ -101,11 +97,6 @@ def parse_args() -> argparse.Namespace:
         help="Frame stride for the consecutive center burst in RLR-AT videos.",
     )
     parser.add_argument(
-        "--include-otis-moving",
-        action="store_true",
-        help="Include OTIS Moving Target/Car1..4 sequences.",
-    )
-    parser.add_argument(
         "--max-scenes-per-dataset",
         type=int,
         default=0,
@@ -130,7 +121,7 @@ def _sanitize_id(name: str) -> str:
     return "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in name).strip("_")
 
 
-def _discover_otis(root: Path, include_moving: bool) -> List[RealSceneSpec]:
+def _discover_otis(root: Path) -> List[RealSceneSpec]:
     base = root
     if not ((base / "Fixed Patterns").is_dir() or (base / "Fixed Backgrounds").is_dir()):
         if (root / "OTIS_PNG_Color").is_dir():
@@ -178,19 +169,6 @@ def _discover_otis(root: Path, include_moving: bool) -> List[RealSceneSpec]:
                     )
                 )
 
-    if include_moving and (base / "Moving Target").is_dir():
-        for p in sorted((base / "Moving Target").iterdir()):
-            if not p.is_dir():
-                continue
-            specs.append(
-                RealSceneSpec(
-                    dataset="otis",
-                    scene_id=p.name,
-                    category="real_dynamic",
-                    source_type="png_dir",
-                    source_path=p,
-                )
-            )
     return specs
 
 
@@ -477,11 +455,6 @@ def compute_masked_psnr(pred: torch.Tensor, gt: torch.Tensor, mask: torch.Tensor
     return float((-10.0 * torch.log10(mse.clamp_min(1.0e-12))).item())
 
 
-def tensor_to_pil(img: torch.Tensor) -> Image.Image:
-    arr = img.detach().cpu().float().clamp(0.0, 1.0).permute(1, 2, 0).numpy() * 255.0
-    return Image.fromarray(arr.round().astype(np.uint8))
-
-
 def _label_panel(pil_img: Image.Image, label: str, max_width: int) -> Image.Image:
     w, h = pil_img.size
     if max_width > 0 and w > max_width:
@@ -538,20 +511,8 @@ def _load_neural_checkpoints(
         if "=" not in item:
             raise ValueError(f"Expected `label=/path/to/ckpt.pt`, got: {item}")
         label, path_str = item.split("=", 1)
-        ckpt_path = Path(path_str)
-        if not ckpt_path.is_file():
-            raise FileNotFoundError(f"Checkpoint not found for `{label}`: {ckpt_path}")
-
-        try:
-            peek = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-        except TypeError:
-            peek = torch.load(ckpt_path, map_location="cpu")
-        cfg = validate_config(copy.deepcopy(peek["config"]))
-        model = build_model(cfg).to(device)
-        AtomicCheckpointer(ckpt_path.parent).load(ckpt_path, model=model, map_location=str(device))
-        model.eval()
+        model, cfg, amp_dtype = load_model_from_checkpoint(Path(path_str), device=device)
         nf = int(cfg["model"]["num_frames"])
-        _, amp_dtype, _ = resolve_amp_config(device, str(cfg["optim"].get("amp_dtype", "float32")).lower())
         loaded.append(LoadedModel(name=label, model=model, num_frames=nf, amp_dtype=amp_dtype, stabilize=False))
         if also_stabilize:
             loaded.append(
@@ -575,7 +536,6 @@ def evaluate_scene(
     num_windows: int,
     rlr_stride: int,
     anchor_lucky: torch.nn.Module,
-    stabilizer: torch.nn.Module,
     tile_size: int,
     tile_overlap: int,
     device: torch.device,
@@ -610,7 +570,7 @@ def evaluate_scene(
         def get_windows(nf: int) -> List[torch.Tensor]:
             return [loaded_seq[[pos_map[i] for i in w]] for w in all_windows[nf]]
 
-    # Classical baselines (`raw_mean`, `A0-lucky`, optional `A0-lucky_stab`)
+    # Classical baselines (`raw_mean`, `A0-lucky`)
     c_wins = get_windows(classical_frames)
     preds["raw_mean"] = torch.stack([w.mean(dim=0) for w in c_wins], dim=0).mean(dim=0, keepdim=True).float()
     with torch.inference_mode():
@@ -641,7 +601,6 @@ def evaluate_scene(
         m_arr = np.asarray(Image.open(spec.mask_path).convert("L"), dtype=np.float32) / 255.0
         mask = torch.from_numpy(m_arr).unsqueeze(0).unsqueeze(0).to(device)
 
-    del stabilizer  # kept symmetrical if classical_stab is added later
     return preds, gt, mask
 
 
@@ -651,7 +610,7 @@ def main() -> None:
 
     specs: List[RealSceneSpec] = []
     if args.otis_root is not None:
-        otis_specs = _discover_otis(args.otis_root, include_moving=args.include_otis_moving)
+        otis_specs = _discover_otis(args.otis_root)
         specs.extend(otis_specs[: args.max_scenes_per_dataset] if args.max_scenes_per_dataset > 0 else otis_specs)
     if args.bvi_root is not None:
         bvi_specs = _discover_bvi_clear(args.bvi_root)
@@ -665,7 +624,6 @@ def main() -> None:
 
     base_cfg = validate_config(load_config(args.config, variant=None))
     anchor_lucky = build_anchor_builder(base_cfg["model"], anchor_override="lucky").to(device)
-    stabilizer = STABILIZER_REGISTRY.build("fft_global").to(device)
     tile_size = int(base_cfg["eval"].get("tile_size", 256))
     tile_overlap = int(base_cfg["eval"].get("tile_overlap", 64))
 
@@ -681,7 +639,6 @@ def main() -> None:
             num_windows=args.num_windows,
             rlr_stride=args.rlr_fps_stride,
             anchor_lucky=anchor_lucky,
-            stabilizer=stabilizer,
             tile_size=tile_size,
             tile_overlap=tile_overlap,
             device=device,
