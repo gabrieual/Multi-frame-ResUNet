@@ -1,18 +1,18 @@
 experiment:
-  name: "multiframe_resunet_a3c"
-  variant: "A3c"                   # A1..A3c-Lucky-SSIM | A4-FRFLucky-CW | A4-PreAlign | A4-Mamba (override via --variant)
+  name: "multiframe_resunet_a5"
+  variant: "A5-PreAlign-FRFLucky-CW" # A3c..A5-PreAlign-FRFLucky-CW (override via --variant)
   output_dir: "./runs"
   seed: 42
-  use_wandb: true
+  use_wandb: false
   wandb_project: "turbulence-mitigation-static"
   wandb_entity: null
   wandb_log_images: true
   wandb_upload_checkpoints: true
 
 data:
-  train_root: "/content/datasets/ATSyn-static/train"
-  val_root: "/content/datasets/ATSyn-static/test"
-  num_frames: 8
+  train_root: "./datasets/ATSyn-static/train"
+  val_root: "./datasets/ATSyn-static/test"
+  num_frames: 24
   crop_size: 256
   batch_size: 8
   grad_accum_steps: 1
@@ -20,26 +20,23 @@ data:
   pin_memory: true
   persistent_workers: true
   prefetch_factor: 2
-  allow_synthetic_fallback: false  # Strictly forbidden: fail loudly on missing dataset
 
 model:
-  base_ch: 48                      # 48 (~6.6M params) or 64 (~11.7M params)
+  base_ch: 48                      # 48 (~6.83M params) or 64 (~11.9M params)
   enc_blocks: [2, 2, 3]
   middle_blocks: 4
   dec_blocks: [2, 2, 2]
   dw_expand: 2
   ffn_expand: 2
-  drop_out_rate: 0.0
-  num_frames: 8
-  input_mode: "full"               # mean_only | frames_only | frames_anchor | full | full_frf_lucky
-  anchor_type: "mean"              # mean | frf | lucky
-  use_pre_align: false             # Stage-1 PreStemFlowAligner before UNet stem
+  num_frames: 24
+  input_mode: "full_frf_lucky"     # full | full_frf_lucky
+  anchor_type: "lucky"             # mean | frf | lucky
+  use_pre_align: true              # Stage-1 PreStemFlowAligner before UNet stem
   pre_align_hidden_ch: 24
   pre_align_max_shift: 12.0
   middle_type: "naf"               # naf | ss2d (pure-PyTorch 2D Mamba bottleneck)
   mamba_d_state: 8
   mamba_ssm_expand: 0.5
-  stabilize_in_train: false        # Never stabilize during supervised training
   stabilize_in_eval: false         # Enable for real handheld/windy footage
   frf_bandwidth_h: 0.05
   frf_sigma: 0.5
@@ -51,19 +48,19 @@ loss:
   charbonnier_eps: 1.0e-3
   fft_weight: 0.05
   edge_weight: 0.05
-  ssim_weight: 0.0
-  cw_ssim_weight: 0.0
-  align_weight: 0.0
+  ssim_weight: 0.1
+  cw_ssim_weight: 0.1
+  align_weight: 0.1
 
 optim:
   lr: 2.0e-4
   min_lr: 1.0e-6
   weight_decay: 1.0e-4             # Applied ONLY to Conv2d/Linear weights; 0.0 on beta/gamma/norm/bias
   betas: [0.9, 0.999]
-  total_steps: 50000
-  warmup_steps: 1000
+  total_steps: 100000
+  warmup_steps: 2000
   grad_clip_norm: 1.0
-  amp_dtype: "bfloat16"            # "bfloat16" (A100/L4), "float16" (T4 w/ fp32 LayerNorm), "float32"
+  amp_dtype: "bfloat16"            # "bfloat16" (A100/RTX3090/L4), "float16" (T4 w/ fp32 LayerNorm), "float32"
 
 eval:
   val_interval: 2000
