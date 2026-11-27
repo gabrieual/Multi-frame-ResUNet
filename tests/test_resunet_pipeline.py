@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,7 +21,7 @@ if str(RESUNET_ROOT) not in sys.path:
 
 from scripts.prepare_npy_cache import _convert_sample  # noqa: E402
 from src.config import ABLATION_PRESETS, load_config, validate_config  # noqa: E402
-from src.data import StaticBurstDataset, burst_collate_fn  # noqa: E402
+from src.data import StaticBurstDataset  # noqa: E402
 from src.engine import (  # noqa: E402
     AtomicCheckpointer,
     StaticBurstTrainer,
@@ -30,6 +29,8 @@ from src.engine import (  # noqa: E402
     WandbLogger,
     WarmupCosineLambda,
     build_optimizer_and_scheduler,
+    load_model_from_checkpoint,
+    tensor_to_pil,
 )
 from src.engine.optimizer_factory import split_decay_parameters  # noqa: E402
 from src.losses import build_loss  # noqa: E402
@@ -37,7 +38,7 @@ from src.metrics import compute_cw_ssim, compute_psnr, compute_ssim  # noqa: E40
 from src.models import LayerNorm2d, PreStemFlowAligner, SS2DBlock, build_model  # noqa: E402
 from src.models.mamba2d import parallel_selective_scan  # noqa: E402
 import src.preprocessing  # noqa: E402, F401
-from src.registry import ANCHOR_REGISTRY, LOSS_REGISTRY, STABILIZER_REGISTRY  # noqa: E402
+from src.registry import ANCHOR_REGISTRY, STABILIZER_REGISTRY  # noqa: E402
 
 
 def _make_mini_cfg(
@@ -90,21 +91,31 @@ def _write_png_dataset(root: Path, num_samples: int = 2, num_frames: int = 6, h:
 
 class TestResUNetPipeline(unittest.TestCase):
     def test_variants_input_channels_and_zero_init_anchor(self) -> None:
+        default_cfg = load_config(RESUNET_ROOT / "configs" / "default.yaml")
+        self.assertEqual(default_cfg["experiment"]["variant"], "A5-PreAlign-FRFLucky-CW")
+        self.assertEqual(default_cfg["data"]["num_frames"], 24)
+        self.assertFalse(default_cfg["experiment"]["use_wandb"])
+
+        # Switching from A5 default to A3c must cleanly reset Stage-1 alignment and extra losses
+        a3c_cfg = load_config(RESUNET_ROOT / "configs" / "default.yaml", variant="A3c")
+        self.assertFalse(a3c_cfg["model"]["use_pre_align"])
+        self.assertEqual(a3c_cfg["model"]["input_mode"], "full")
+        self.assertEqual(a3c_cfg["model"]["anchor_type"], "mean")
+        self.assertEqual(a3c_cfg["loss"]["ssim_weight"], 0.0)
+        self.assertEqual(a3c_cfg["loss"]["cw_ssim_weight"], 0.0)
+        self.assertEqual(a3c_cfg["loss"]["align_weight"], 0.0)
+
         expected_channels = {
-            "A1": 3,
-            "A2": 12,        # 3 * 4 frames
-            "A3a": 15,       # 3 * 4 + 3
-            "A3b": 16,       # 3 * 4 + 4
-            "A3b-FRF": 16,   # 3 * 4 + 4
-            "A3c": 16,             # 3 * 4 + 4
-            "A3c-FRF": 16,         # 3 * 4 + 4
-            "A3c-Lucky": 16,       # 3 * 4 + 4
-            "A3c-Lucky-SSIM": 16,  # 3 * 4 + 4
-            "A4-FRFLucky-CW": 19,  # 3 * 4 + 7 (frames + FRF + Lucky + U_var)
-            "A4-PreAlign": 16,     # 3 * 4 + 4
-            "A4-Mamba": 16,        # 3 * 4 + 4
+            "A3c": 16,                      # 3 * 4 + 4
+            "A3c-FRF": 16,                  # 3 * 4 + 4
+            "A3c-Lucky": 16,                # 3 * 4 + 4
+            "A3c-Lucky-SSIM": 16,           # 3 * 4 + 4
+            "A4-FRFLucky-CW": 19,           # 3 * 4 + 7 (frames + FRF + Lucky + U_var)
+            "A4-PreAlign": 16,              # 3 * 4 + 4
+            "A4-Mamba": 16,                 # 3 * 4 + 4
             "A5-PreAlign-FRFLucky-CW": 19,  # 3 * 4 + 7 (PreAlign + FRF + Lucky + U_var)
         }
+        self.assertEqual(set(expected_channels.keys()), set(ABLATION_PRESETS.keys()))
         burst = torch.rand(2, 4, 3, 64, 64)
         for variant in ABLATION_PRESETS:
             cfg = _make_mini_cfg(variant=variant)
@@ -236,7 +247,7 @@ class TestResUNetPipeline(unittest.TestCase):
 
     def test_config_strict_validation(self) -> None:
         cfg = _make_mini_cfg()
-        cfg["data"]["allow_synthetic_fallback"] = True
+        cfg["model"]["input_mode"] = "mean_only"
         with self.assertRaises(ValueError):
             validate_config(cfg)
 
@@ -245,10 +256,8 @@ class TestResUNetPipeline(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_config(cfg2)
 
-        with self.assertRaises(ValueError):
-            StaticBurstDataset("/tmp/does_not_exist_12345", allow_synthetic_fallback=True)
         with self.assertRaises(FileNotFoundError):
-            StaticBurstDataset("/tmp/does_not_exist_12345", allow_synthetic_fallback=False)
+            StaticBurstDataset("/tmp/does_not_exist_12345")
 
     def test_dataset_layouts_sampling_and_npy_cache(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -564,7 +573,6 @@ class TestResUNetPipeline(unittest.TestCase):
         out.total.backward()
         self.assertIsNotNone(pred.grad)
         self.assertGreater(pred.grad.abs().sum().item(), 0.0)
-        self.assertIn("cw_ssim", LOSS_REGISTRY.available())
 
     def test_a4_pre_align_flow_identity_odd_shapes_and_gradient_flow(self) -> None:
         aligner = PreStemFlowAligner(hidden_ch=16, max_shift=8.0)
@@ -679,6 +687,110 @@ class TestResUNetPipeline(unittest.TestCase):
             ).parameters()
         )
         print(f"[verified A5-PreAlign-FRFLucky-CW base_ch=48 params] -> {p48_a5:,}")
+
+    def test_checkpoint_loader_legacy_config_and_external_eval_scripts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg = _make_mini_cfg(variant="A5-PreAlign-FRFLucky-CW")
+            legacy_cfg = copy.deepcopy(cfg)
+            legacy_cfg["data"]["allow_synthetic_fallback"] = False
+            legacy_cfg["model"]["drop_out_rate"] = 0.0
+            legacy_cfg["model"]["stabilize_in_train"] = False
+
+            model = build_model(cfg)
+            ckpt_dir = tmp_path / "ckpts"
+            ckpt_path = AtomicCheckpointer(ckpt_dir).save(
+                filename="legacy.pt",
+                step=10,
+                model=model,
+                optimizer=None,
+                scheduler=None,
+                best_psnr=25.0,
+                config=legacy_cfg,
+            )
+
+            loaded_model, loaded_cfg, amp_dtype = load_model_from_checkpoint(
+                ckpt_path, device=torch.device("cpu")
+            )
+            self.assertEqual(loaded_cfg["experiment"]["variant"], "A5-PreAlign-FRFLucky-CW")
+            self.assertEqual(amp_dtype, torch.float32)
+
+            burst = torch.rand(1, 4, 3, 64, 64)
+            with torch.inference_mode():
+                pred = loaded_model(burst)
+            pil_img = tensor_to_pil(pred.restored[0])
+            self.assertEqual(pil_img.size, (64, 64))
+
+            # Smoke-test eval_turb_text.py on a synthetic 1-scene Turb-Text folder
+            tt_root = tmp_path / "turb_text"
+            scene_dir = tt_root / "final_test" / "scene_0001"
+            scene_dir.mkdir(parents=True, exist_ok=True)
+            rng = np.random.default_rng(7)
+            for idx in range(5):
+                arr = rng.integers(20, 235, size=(64, 64, 3), dtype=np.uint8)
+                Image.fromarray(arr).save(scene_dir / f"frame_{idx:03d}.png")
+            (tt_root / "labels_final.csv").write_text(
+                "scene,text,x1,y1,x2,y2\n1,test,4,4,40,28\n", encoding="utf-8"
+            )
+            tt_out = tmp_path / "tt_out"
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(RESUNET_ROOT / "scripts" / "eval_turb_text.py"),
+                    "--data-root",
+                    str(tt_root),
+                    "--mode",
+                    "neural",
+                    "--method-name",
+                    "a5_smoke",
+                    "--checkpoint",
+                    str(ckpt_path),
+                    "--num-windows",
+                    "1",
+                    "--output-dir",
+                    str(tt_out),
+                ],
+                cwd=str(RESUNET_ROOT),
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            self.assertTrue((tt_out / "a5_smoke" / "manifest.json").is_file())
+
+            # Smoke-test eval_real_datasets.py on a synthetic 1-scene OTIS Fixed Pattern
+            otis_root = tmp_path / "otis" / "OTIS_PNG_Color" / "Fixed Patterns" / "Pattern1"
+            gt_dir = otis_root / "GT"
+            gt_dir.mkdir(parents=True, exist_ok=True)
+            gt_arr = rng.integers(20, 235, size=(64, 64, 3), dtype=np.uint8)
+            Image.fromarray(gt_arr).save(gt_dir / "Pattern1_GT.png")
+            Image.fromarray(np.full((64, 64), 255, dtype=np.uint8)).save(gt_dir / "Mask_Pattern1_GT.png")
+            for idx in range(5):
+                Image.fromarray(gt_arr).save(otis_root / f"frame_{idx:03d}.png")
+            real_out = tmp_path / "real_out"
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(RESUNET_ROOT / "scripts" / "eval_real_datasets.py"),
+                    "--otis-root",
+                    str(tmp_path / "otis"),
+                    "--checkpoints",
+                    f"a5_smoke={ckpt_path}",
+                    "--classical-frames",
+                    "4",
+                    "--num-windows",
+                    "1",
+                    "--output-dir",
+                    str(real_out),
+                ],
+                cwd=str(RESUNET_ROOT),
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            self.assertTrue((real_out / "metrics_per_scene.csv").is_file())
+            self.assertTrue((real_out / "summary.json").is_file())
 
 
 if __name__ == "__main__":
