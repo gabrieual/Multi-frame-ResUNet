@@ -193,4 +193,5 @@ eval_reports/
 datasets/
 *.pt
 *.pth
+!weights/best_psnr.pt
 
